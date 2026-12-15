@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-bg-primary: var(--pf-bg-primary);
+  --color-bg-secondary: var(--pf-bg-secondary);
+  --color-bg-tertiary: var(--pf-bg-tertiary);
+  --color-text-primary: var(--pf-text-primary);
+  --color-text-secondary: var(--pf-text-secondary);
+  --color-text-muted: var(--pf-text-muted);
+  --color-border-subtle: var(--pf-border-subtle);
+  --color-border-strong: var(--pf-border-strong);
+  --color-accent: var(--pf-accent);
+  --color-accent-hover: var(--pf-accent-hover);
+  --color-accent-soft: var(--pf-accent-soft);
+}
+
+:root {
+  --pf-bg-primary: #ffffff;
+  --pf-bg-secondary: #f8fafc;
+  --pf-bg-tertiary: #f1f5f9;
+  --pf-text-primary: #09090b;
+  --pf-text-secondary: #3f3f46;
+  --pf-text-muted: #71717a;
+  --pf-border-subtle: #e4e4e7;
+  --pf-border-strong: #d4d4d8;
+  --pf-accent: #2563eb;
+  --pf-accent-hover: #1d4ed8;
+  --pf-accent-soft: #eff6ff;
+  color-scheme: light;
+}
+
+.dark {
+  --pf-bg-primary: #09090b;
+  --pf-bg-secondary: #111114;
+  --pf-bg-tertiary: #18181b;
+  --pf-text-primary: #fafafa;
+  --pf-text-secondary: #d4d4d8;
+  --pf-text-muted: #a1a1aa;
+  --pf-border-subtle: #27272a;
+  --pf-border-strong: #3f3f46;
+  --pf-accent: #3b82f6;
+  --pf-accent-hover: #60a5fa;
+  --pf-accent-soft: rgba(59, 130, 246, 0.14);
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--pf-bg-primary);
+    color: var(--pf-text-primary);
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.checkerboard-bg {
+  background-color: var(--pf-bg-secondary);
+  background-image:
+    linear-gradient(45deg, var(--pf-border-subtle) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--pf-border-subtle) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--pf-border-subtle) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--pf-border-subtle) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}

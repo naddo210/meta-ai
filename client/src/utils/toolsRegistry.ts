@@ -1,0 +1,136 @@
+export interface ToolDefinition {
+  id: string;
+  name: string;
+  shortName: string;
+  path: string;
+  category: 'optimize' | 'metadata' | 'developer';
+  description: string;
+  executionMode: 'Local · Browser' | 'Hybrid · Auto' | 'Server · ExifTool' | 'Server · Sharp';
+  popular?: boolean;
+}
+
+export const TOOLS_REGISTRY: ToolDefinition[] = [
+  {
+    id: 'compressor',
+    name: 'Image Compressor',
+    shortName: 'Compressor',
+    path: '/image-compressor',
+    category: 'optimize',
+    description: 'Compress to exact 10–15 KB targets, custom quality, smart mode, or lossless.',
+    executionMode: 'Hybrid · Auto',
+    popular: true,
+  },
+  {
+    id: 'converter',
+    name: 'Image Converter',
+    shortName: 'Converter',
+    path: '/image-converter',
+    category: 'optimize',
+    description: 'Convert between JPG, PNG, WebP, AVIF, and TIFF with alpha background handling.',
+    executionMode: 'Hybrid · Auto',
+    popular: true,
+  },
+  {
+    id: 'resizer',
+    name: 'Image Resizer',
+    shortName: 'Resizer',
+    path: '/image-resizer',
+    category: 'optimize',
+    description: 'Resize by pixels, percentages, social presets, or crop modes with live preview.',
+    executionMode: 'Local · Browser',
+    popular: true,
+  },
+  {
+    id: 'bulk',
+    name: 'Bulk Image Processor',
+    shortName: 'Bulk Tools',
+    path: '/bulk-image-processor',
+    category: 'optimize',
+    description: 'Process batches of images or folders with controlled concurrency and ZIP export.',
+    executionMode: 'Hybrid · Auto',
+    popular: true,
+  },
+  {
+    id: 'metadata-editor',
+    name: 'Metadata Editor',
+    shortName: 'Metadata Editor',
+    path: '/image-metadata-editor',
+    category: 'metadata',
+    description: 'Inspect, edit, and verify EXIF, IPTC, XMP, GPS, and copyright fields.',
+    executionMode: 'Server · ExifTool',
+    popular: true,
+  },
+  {
+    id: 'metadata-cleaner',
+    name: 'Metadata Cleaner',
+    shortName: 'Metadata Cleaner',
+    path: '/image-metadata-cleaner',
+    category: 'metadata',
+    description: 'Strip GPS, camera, EXIF, IPTC, and XMP data without altering pixels.',
+    executionMode: 'Server · ExifTool',
+    popular: true,
+  },
+  {
+    id: 'seo',
+    name: 'Image SEO Optimizer',
+    shortName: 'SEO Optimizer',
+    path: '/image-seo-optimizer',
+    category: 'metadata',
+    description: 'Generate clean descriptive slugs, validate formats, and audit image weight.',
+    executionMode: 'Local · Browser',
+  },
+  {
+    id: 'analyzer',
+    name: 'Image Analyzer',
+    shortName: 'Image Analyzer',
+    path: '/image-analyzer',
+    category: 'developer',
+    description: 'Inspect format signatures, color mode, transparency, complexity, and metadata.',
+    executionMode: 'Local · Browser',
+  },
+  {
+    id: 'responsive',
+    name: 'Responsive Image Generator',
+    shortName: 'Responsive Set',
+    path: '/responsive-image-generator',
+    category: 'developer',
+    description: 'Generate AVIF, WebP, and JPEG breakpoint assets with <picture> and srcset code.',
+    executionMode: 'Hybrid · Auto',
+  },
+  {
+    id: 'svg',
+    name: 'SVG Optimizer',
+    shortName: 'SVG Optimizer',
+    path: '/svg-optimizer',
+    category: 'developer',
+    description: 'Minify SVG paths, strip comments and scripts, and preserve viewBox geometry.',
+    executionMode: 'Local · Browser',
+  },
+  {
+    id: 'favicon',
+    name: 'Favicon Generator',
+    shortName: 'Favicon Gen',
+    path: '/favicon-generator',
+    category: 'developer',
+    description: 'Build multi-size favicon.ico, Apple touch icons, manifest, and HTML tags.',
+    executionMode: 'Hybrid · Auto',
+  },
+  {
+    id: 'base64',
+    name: 'Base64 Converter',
+    shortName: 'Base64 Tool',
+    path: '/base64-converter',
+    category: 'developer',
+    description: 'Encode images to Data URI / Base64 strings or decode strings back into images.',
+    executionMode: 'Local · Browser',
+  },
+  {
+    id: 'palette',
+    name: 'Color Palette Extractor',
+    shortName: 'Color Palette',
+    path: '/color-palette-extractor',
+    category: 'developer',
+    description: 'Extract dominant HEX, RGB, HSL colors and export CSS variables or JSON.',
+    executionMode: 'Local · Browser',
+  },
+];
