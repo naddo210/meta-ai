@@ -92,6 +92,12 @@ npm --prefix server run start
 
 ## Production Deployment
 
+### One-Click Render Blueprint (`render.yaml`)
+A root [`render.yaml`](./render.yaml) Blueprint is included to provision both the Node API (`pixelforge-api`) and Static Frontend (`pixelforge-web`) automatically:
+1. In Render, choose **New Blueprint Instance** and connect this repository.
+2. Leave **Blueprint Path** at the default `render.yaml`.
+3. Render builds `server` (`pixelforge-api`), builds `client` (`pixelforge-web`), and wires `VITE_API_BASE_URL` automatically.
+
 ### Frontend (Vercel)
 1. Import repository in Vercel with Root Directory set to `client`.
 2. Build Command: `npm run build` · Output Directory: `dist`.

@@ -24,13 +24,24 @@ export function createApp() {
 
   const allowedOrigins = env.clientOrigin
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/$/, ''))
     .filter(Boolean);
+
+  const isAllowedOrigin = (origin: string): boolean => {
+    if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+      return true;
+    }
+    return allowedOrigins.some((pattern) => {
+      if (!pattern.includes('*')) return false;
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-zA-Z0-9-]+');
+      return new RegExp(`^${escaped}$`).test(origin);
+    });
+  };
 
   app.use(
     cors({
       origin: (origin, cb) => {
-        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        if (!origin || isAllowedOrigin(origin)) {
           cb(null, true);
           return;
         }
