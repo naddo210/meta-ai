@@ -102,16 +102,17 @@ A root [`render.yaml`](./render.yaml) Blueprint is included to provision both th
 1. Import repository in Vercel with Root Directory set to `client`.
 2. Build Command: `npm run build` · Output Directory: `dist`.
 3. `client/vercel.json` is preconfigured for client-side SPA routing rewrites.
-4. Set environment variable `VITE_API_BASE_URL` to your deployed backend origin (e.g., `https://pixelforge-api.onrender.com`).
+4. Set environment variable `VITE_API_BASE_URL` to your deployed backend origin (default production fallback: `https://pixelforge-api-derx.onrender.com`).
 
 ### Backend (Render or Node Host)
 1. Set Root Directory to `server`.
-2. Build Command: `npm install && npm run build`.
+2. Build Command: `npm install --include=dev && npm run build`.
 3. Start Command: `npm run start`.
-4. Configure environment variables:
+4. Live hosted API URL: `https://pixelforge-api-derx.onrender.com`
+5. Configure environment variables:
    - `NODE_ENV=production`
    - `PORT=4000` (or host-assigned port)
-   - `CLIENT_ORIGIN=https://your-vercel-domain.vercel.app`
+   - `CLIENT_ORIGIN=https://*.onrender.com,https://*.vercel.app`
    - `MAX_FILE_SIZE_MB=25`
    - `MAX_BULK_FILES=30`
    - `MAX_CONCURRENT_JOBS=3`

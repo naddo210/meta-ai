@@ -13,7 +13,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: CLIENT_ORIGIN
-        value: https://*.onrender.com
+        value: https://*.onrender.com,https://*.vercel.app
       - key: MAX_FILE_SIZE_MB
         value: "25"
       - key: MAX_BULK_FILES

@@ -1,5 +1,8 @@
+const DEFAULT_PROD_API_BASE = 'https://pixelforge-api-derx.onrender.com';
+
 const rawApiBase =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? '';
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') ||
+  (import.meta.env.PROD ? DEFAULT_PROD_API_BASE : '');
 const API_BASE =
   rawApiBase && !/^https?:\/\//i.test(rawApiBase) ? `https://${rawApiBase}` : rawApiBase;
 
