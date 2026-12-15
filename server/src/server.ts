@@ -8,9 +8,13 @@ async function start() {
   const stopSweep = startTempCleanupSchedule();
   const app = createApp();
 
-  const server = app.listen(env.port, () => {
-    console.log(`PixelForge API listening on http://localhost:${env.port}`);
+  const server = app.listen(env.port, '0.0.0.0', () => {
+    console.log(`PixelForge API listening on http://0.0.0.0:${env.port}`);
   });
+
+  // Render proxy recommends >= 65s keepAliveTimeout to prevent 502 race conditions
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   const shutdown = async () => {
     stopSweep();

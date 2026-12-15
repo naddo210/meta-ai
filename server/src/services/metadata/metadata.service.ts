@@ -10,7 +10,7 @@ import {
 import { withTempFile } from '../../utils/tempFiles.js';
 import { AppError } from '../../utils/timeout.js';
 
-const exiftool = new ExifTool({ taskTimeoutMillis: 15_000 });
+const exiftool = new ExifTool({ taskTimeoutMillis: 15_000, maxProcs: 1 });
 
 export async function closeExifTool(): Promise<void> {
   await exiftool.end();

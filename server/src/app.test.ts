@@ -53,7 +53,15 @@ afterAll(async () => {
 });
 
 describe('PixelForge API', () => {
-  it('returns health status without auth', async () => {
+  it('returns health status without auth on /, /healthz, and /api/health', async () => {
+    const rootRes = await request(app).get('/');
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.body.status).toBe('ok');
+
+    const healthzRes = await request(app).get('/healthz');
+    expect(healthzRes.status).toBe(200);
+    expect(healthzRes.body.status).toBe('ok');
+
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');

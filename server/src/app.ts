@@ -59,6 +59,18 @@ export function createApp() {
   app.use(express.json({ limit: '6mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
+  app.get('/', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'pixelforge-api',
+      health: '/api/health',
+    });
+  });
+
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
   app.use('/api', apiRateLimiter, apiRouter);
 
   app.use(notFoundHandler);

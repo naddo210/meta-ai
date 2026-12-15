@@ -98,6 +98,12 @@ A root [`render.yaml`](./render.yaml) Blueprint is included to provision both th
 2. Leave **Blueprint Path** at the default `render.yaml`.
 3. Render builds `server` (`pixelforge-api`), builds `client` (`pixelforge-web`), and wires `VITE_API_BASE_URL` automatically.
 
+### Keep-Alive Cron Job (Prevent Render Free Spin-Down)
+Render free web services sleep after 15 minutes with no external HTTP traffic.
+- A free GitHub Actions cron workflow at [`.github/workflows/render-keepalive.yml`](./.github/workflows/render-keepalive.yml) pings `https://pixelforge-api-derx.onrender.com/api/health` every 10 minutes (`*/10 * * * *`) and can also be triggered manually via **Actions -> Render Backend Keep-Alive -> Run workflow**.
+- You can override the target URL anytime by setting a repository variable named `RENDER_HEALTH_URL`.
+- Note: GitHub Actions scheduled crons can occasionally be delayed by a few minutes under high queue load; if you need guaranteed sub-minute precision, pair it with an uptime pinger (e.g. UptimeRobot / cron-job.org) or upgrade `pixelforge-api` / uncomment the paid Render `cron` block in `render.yaml`.
+
 ### Frontend (Vercel)
 1. Import repository in Vercel with Root Directory set to `client`.
 2. Build Command: `npm run build` · Output Directory: `dist`.
