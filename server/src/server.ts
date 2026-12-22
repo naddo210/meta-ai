@@ -1,11 +1,13 @@
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { closeExifTool } from './services/metadata/metadata.service.js';
+import { startKeepAliveSchedule } from './utils/keepAlive.js';
 import { ensureTmpDir, startTempCleanupSchedule } from './utils/tempFiles.js';
 
 async function start() {
   await ensureTmpDir();
   const stopSweep = startTempCleanupSchedule();
+  const stopKeepAlive = startKeepAliveSchedule();
   const app = createApp();
 
   const server = app.listen(env.port, '0.0.0.0', () => {
@@ -18,6 +20,7 @@ async function start() {
 
   const shutdown = async () => {
     stopSweep();
+    stopKeepAlive();
     server.close(async () => {
       await closeExifTool().catch(() => undefined);
       process.exit(0);

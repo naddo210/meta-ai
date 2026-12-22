@@ -23,6 +23,8 @@ export const env = {
   rateLimitWindowMs: toInt(process.env.RATE_LIMIT_WINDOW_MS, 60_000),
   rateLimitMaxRequests: toInt(process.env.RATE_LIMIT_MAX_REQUESTS, 120),
   tmpTtlMs: toInt(process.env.TMP_TTL_MS, 300_000),
+  keepAliveUrl: process.env.KEEP_ALIVE_URL?.trim() || '',
+  keepAliveIntervalMs: toInt(process.env.KEEP_ALIVE_INTERVAL_MS, 600_000),
   tmpDir: path.resolve(process.cwd(), 'tmp'),
   openAiApiKey: process.env.OPENAI_API_KEY?.trim() || '',
   openAiAltModel: process.env.OPENAI_ALT_MODEL?.trim() || 'gpt-4o-mini',

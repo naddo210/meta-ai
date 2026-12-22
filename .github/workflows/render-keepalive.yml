@@ -4,6 +4,9 @@ on:
   schedule:
     # Ping every 10 minutes to keep Render free web service active before its 15m idle sleep
     - cron: '*/10 * * * *'
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions: {}
