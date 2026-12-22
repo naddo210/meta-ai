@@ -236,11 +236,14 @@ self.onmessage = async (event: MessageEvent<WorkerAction>) => {
       return;
     }
 
-    // Target size search in worker
+    // Target size search in worker (prefer quality >= 38 before settling for heavy compression)
     const targetBytes = msg.targetBytes ?? 50 * 1024;
-    const scales = msg.allowResize ? [1.0, 0.85, 0.7, 0.55, 0.42, 0.3, 0.2, 0.14] : [1.0];
+    const scales = msg.allowResize
+      ? [1.0, 0.85, 0.72, 0.6, 0.48, 0.38, 0.28, 0.2, 0.14]
+      : [1.0];
 
-    let bestUnder: { blob: Blob; w: number; h: number; q: number; scale: number } | null = null;
+    let bestCleanUnder: { blob: Blob; w: number; h: number; q: number; scale: number } | null = null;
+    let bestAnyUnder: { blob: Blob; w: number; h: number; q: number; scale: number } | null = null;
     let smallest: { blob: Blob; w: number; h: number; q: number; scale: number } | null = null;
 
     for (const scale of scales) {
@@ -254,7 +257,7 @@ self.onmessage = async (event: MessageEvent<WorkerAction>) => {
 
       if (floorBlob.size > targetBytes) continue;
 
-      bestUnder = { blob: floorBlob, w, h, q: 14, scale };
+      let candidate = { blob: floorBlob, w, h, q: 14, scale };
       let lo = 16;
       let hi = 92;
 
@@ -262,16 +265,21 @@ self.onmessage = async (event: MessageEvent<WorkerAction>) => {
         const mid = Math.floor((lo + hi) / 2);
         const probe = await encodeBitmap(bitmap, w, h, msg.outputMime, mid / 100, flattenBg);
         if (probe.size <= targetBytes) {
-          bestUnder = { blob: probe, w, h, q: mid, scale };
+          candidate = { blob: probe, w, h, q: mid, scale };
           lo = mid + 1;
         } else {
           hi = mid - 1;
         }
       }
-      break;
+
+      if (!bestAnyUnder) bestAnyUnder = candidate;
+      if (candidate.q >= 38) {
+        bestCleanUnder = candidate;
+        break;
+      }
     }
 
-    const pick = bestUnder ?? smallest!;
+    const pick = bestCleanUnder ?? bestAnyUnder ?? smallest!;
     bitmap.close();
     const targetReached = pick.blob.size <= targetBytes;
 

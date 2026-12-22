@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   Download,
   Loader2,
@@ -40,12 +42,12 @@ export function CompressorPage() {
     useWorkspaceStore();
   const activeFile = files.find((f) => f.id === activeFileId) ?? files[0] ?? null;
 
-  const [mode, setMode] = useState<Mode>('target_size');
+  const [mode, setMode] = useState<Mode>('smart');
   const [targetPresetKb, setTargetPresetKb] = useState<number | 'custom'>(15);
   const [customTargetValue, setCustomTargetValue] = useState('25');
   const [customTargetUnit, setCustomTargetUnit] = useState<'KB' | 'MB'>('KB');
 
-  const [quality, setQuality] = useState(78);
+  const [quality, setQuality] = useState(74);
   const [preset, setPreset] = useState<QualityPreset>('balanced');
   const [outputFormat, setOutputFormat] = useState<OutputFmt>('auto');
 
@@ -56,6 +58,7 @@ export function CompressorPage() {
   const [forceServer, setForceServer] = useState(enginePreference === 'server');
 
   const [processing, setProcessing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resultBlob, setResultBlob] = useState<Blob | null>(null);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
@@ -90,8 +93,119 @@ export function CompressorPage() {
   const applyPreset = (next: QualityPreset) => {
     setPreset(next);
     if (next === 'low') setQuality(45);
-    if (next === 'balanced') setQuality(75);
-    if (next === 'high') setQuality(88);
+    if (next === 'balanced') setQuality(74);
+    if (next === 'high') setQuality(86);
+  };
+
+  const compressSingleFile = async (
+    item: { file: File; name: string; size: number; width?: number; height?: number; detectedFormat?: string },
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; summary: CompressionSummary }> => {
+    const targetBytes = computeTargetBytes();
+    const detected = item.detectedFormat ?? 'jpeg';
+    const canTryBrowser =
+      !forceServer &&
+      mode === 'quality' &&
+      detected !== 'tiff' &&
+      detected !== 'avif' &&
+      detected !== 'png' &&
+      outputFormat === 'webp';
+
+    if (canTryBrowser) {
+      const targetMime = 'image/webp';
+      const supported = await canBrowserEncodeMime(targetMime);
+      if (supported) {
+        const workerRes = await runImageWorker<{
+          blob: Blob;
+          originalWidth: number;
+          originalHeight: number;
+          outputWidth: number;
+          outputHeight: number;
+          qualityUsed: number;
+          targetReached: boolean | null;
+          warning: string | null;
+        }>({
+          type: 'compress',
+          file: item.file,
+          mode,
+          targetBytes,
+          quality,
+          outputMime: targetMime,
+          allowResize,
+          preserveTransparency,
+          backgroundColor,
+        });
+
+        // Keep browser output only when it meaningfully beats original size (>= 12% savings)
+        if (workerRes.blob.size <= item.size * 0.88) {
+          const bytesSaved = item.size - workerRes.blob.size;
+          return {
+            blob: workerRes.blob,
+            summary: {
+              filename: `${sanitizeBaseFilename(item.name)}-compressed.webp`,
+              format: 'webp',
+              mimeType: targetMime,
+              originalSize: item.size,
+              outputSize: workerRes.blob.size,
+              bytesSaved,
+              percentSaved: Number(((bytesSaved / item.size) * 100).toFixed(2)),
+              originalWidth: workerRes.originalWidth,
+              originalHeight: workerRes.originalHeight,
+              outputWidth: workerRes.outputWidth,
+              outputHeight: workerRes.outputHeight,
+              qualityUsed: workerRes.qualityUsed,
+              targetReached: workerRes.targetReached,
+              warning: workerRes.warning,
+              mode,
+              engine: 'browser',
+            },
+          };
+        }
+      }
+    }
+
+    const form = new FormData();
+    form.append('file', item.file);
+    form.append('mode', mode);
+    if (mode === 'target_size') form.append('targetBytes', String(targetBytes));
+    if (mode === 'quality') {
+      form.append('quality', String(quality));
+      form.append('preset', preset);
+    }
+    form.append('outputFormat', outputFormat);
+    form.append('allowResize', String(allowResize));
+    form.append('preserveTransparency', String(preserveTransparency));
+    form.append('backgroundColor', backgroundColor);
+    form.append('stripMetadata', String(stripMetadata));
+
+    const { blob, meta } = await postFormDataForBlob<Omit<CompressionSummary, 'engine'>>(
+      '/api/compress',
+      form,
+      signal,
+    );
+    const bytesSaved = item.size - blob.size;
+    const engine: ProcessingEngine = 'server';
+    const outSummary: CompressionSummary = meta
+      ? { ...meta, engine }
+      : {
+          filename: `${sanitizeBaseFilename(item.name)}-compressed.webp`,
+          format: outputFormat === 'auto' ? 'webp' : outputFormat,
+          mimeType: blob.type,
+          originalSize: item.size,
+          outputSize: blob.size,
+          bytesSaved,
+          percentSaved: Number(((bytesSaved / item.size) * 100).toFixed(2)),
+          originalWidth: item.width ?? 0,
+          originalHeight: item.height ?? 0,
+          outputWidth: item.width ?? 0,
+          outputHeight: item.height ?? 0,
+          qualityUsed: null,
+          targetReached: null,
+          warning: null,
+          mode,
+          engine,
+        };
+    return { blob, summary: outSummary };
   };
 
   const handleCompress = async () => {
@@ -103,119 +217,11 @@ export function CompressorPage() {
     abortRef.current = controller;
 
     try {
-      const targetBytes = computeTargetBytes();
-      const detected = activeFile.detectedFormat ?? 'jpeg';
-      const canUseBrowserOnly =
-        !forceServer &&
-        mode !== 'lossless' &&
-        mode !== 'smart' &&
-        detected !== 'tiff' &&
-        detected !== 'avif' &&
-        (outputFormat === 'jpeg' || outputFormat === 'webp');
-
-      let outBlob: Blob | null = null;
-      let outSummary: CompressionSummary | null = null;
-
-      if (canUseBrowserOnly) {
-        const targetMime = outputFormat === 'jpeg' ? 'image/jpeg' : 'image/webp';
-        const supported = await canBrowserEncodeMime(targetMime);
-        if (supported) {
-          const workerRes = await runImageWorker<{
-            blob: Blob;
-            originalWidth: number;
-            originalHeight: number;
-            outputWidth: number;
-            outputHeight: number;
-            qualityUsed: number;
-            targetReached: boolean | null;
-            warning: string | null;
-          }>({
-            type: 'compress',
-            file: activeFile.file,
-            mode,
-            targetBytes,
-            quality,
-            outputMime: targetMime,
-            allowResize,
-            preserveTransparency,
-            backgroundColor,
-          });
-
-          // If target_size didn't hit target in browser Canvas, let Sharp try AVIF/MozJPEG/effort-6 WebP!
-          if (mode !== 'target_size' || workerRes.targetReached) {
-            outBlob = workerRes.blob;
-            const ext = outputFormat === 'jpeg' ? 'jpg' : 'webp';
-            const bytesSaved = activeFile.size - workerRes.blob.size;
-            outSummary = {
-              filename: `${sanitizeBaseFilename(activeFile.name)}-compressed.${ext}`,
-              format: outputFormat,
-              mimeType: targetMime,
-              originalSize: activeFile.size,
-              outputSize: workerRes.blob.size,
-              bytesSaved,
-              percentSaved: Number(((bytesSaved / activeFile.size) * 100).toFixed(2)),
-              originalWidth: workerRes.originalWidth,
-              originalHeight: workerRes.originalHeight,
-              outputWidth: workerRes.outputWidth,
-              outputHeight: workerRes.outputHeight,
-              qualityUsed: workerRes.qualityUsed,
-              targetReached: workerRes.targetReached,
-              warning: workerRes.warning,
-              mode,
-              engine: 'browser',
-            };
-          }
-        }
-      }
-
-      if (!outBlob || !outSummary) {
-        const form = new FormData();
-        form.append('file', activeFile.file);
-        form.append('mode', mode);
-        if (mode === 'target_size') form.append('targetBytes', String(targetBytes));
-        if (mode === 'quality') {
-          form.append('quality', String(quality));
-          form.append('preset', preset);
-        }
-        form.append('outputFormat', outputFormat);
-        form.append('allowResize', String(allowResize));
-        form.append('preserveTransparency', String(preserveTransparency));
-        form.append('backgroundColor', backgroundColor);
-        form.append('stripMetadata', String(stripMetadata));
-
-        const { blob, meta } = await postFormDataForBlob<Omit<CompressionSummary, 'engine'>>(
-          '/api/compress',
-          form,
-          controller.signal,
-        );
-        outBlob = blob;
-        const bytesSaved = activeFile.size - blob.size;
-        const engine: ProcessingEngine = 'server';
-        outSummary = meta
-          ? { ...meta, engine }
-          : {
-              filename: `${sanitizeBaseFilename(activeFile.name)}-compressed.webp`,
-              format: outputFormat === 'auto' ? 'webp' : outputFormat,
-              mimeType: blob.type,
-              originalSize: activeFile.size,
-              outputSize: blob.size,
-              bytesSaved,
-              percentSaved: Number(((bytesSaved / activeFile.size) * 100).toFixed(2)),
-              originalWidth: activeFile.width ?? 0,
-              originalHeight: activeFile.height ?? 0,
-              outputWidth: activeFile.width ?? 0,
-              outputHeight: activeFile.height ?? 0,
-              qualityUsed: null,
-              targetReached: null,
-              warning: null,
-              mode,
-              engine,
-            };
-      }
+      const { blob, summary: outSummary } = await compressSingleFile(activeFile, controller.signal);
 
       if (resultUrl) URL.revokeObjectURL(resultUrl);
-      const nextUrl = URL.createObjectURL(outBlob);
-      setResultBlob(outBlob);
+      const nextUrl = URL.createObjectURL(blob);
+      setResultBlob(blob);
       setResultUrl(nextUrl);
       setSummary(outSummary);
 
@@ -234,6 +240,51 @@ export function CompressorPage() {
         setError(err instanceof Error ? err.message : 'Compression failed.');
       }
     } finally {
+      setProcessing(false);
+      abortRef.current = null;
+    }
+  };
+
+  const handleCompressAllZip = async () => {
+    if (files.length === 0) return;
+    setProcessing(true);
+    setError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+      for (let i = 0; i < files.length; i += 1) {
+        const item = files[i];
+        setBatchProgress(`Compressing ${i + 1}/${files.length}: ${item.name}`);
+        const { blob, summary: outSummary } = await compressSingleFile(item, controller.signal);
+        let name = outSummary.filename;
+        if (usedNames.has(name)) {
+          const dot = name.lastIndexOf('.');
+          name = `${name.slice(0, dot)}-${i + 1}${name.slice(dot)}`;
+        }
+        usedNames.add(name);
+        zip.file(name, blob);
+        recordOperation({
+          tool: 'Image Compressor (Batch)',
+          filename: name,
+          originalSize: outSummary.originalSize,
+          outputSize: outSummary.outputSize,
+          percentSaved: outSummary.percentSaved,
+          engine: outSummary.engine,
+        });
+      }
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      downloadBlob(zipBlob, 'pixelforge-compressed-batch.zip');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError('Batch compression cancelled.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Batch compression failed.');
+      }
+    } finally {
+      setBatchProgress(null);
       setProcessing(false);
       abortRef.current = null;
     }
@@ -273,13 +324,14 @@ export function CompressorPage() {
       <div className="space-y-6">
         {!activeFile ? (
           <DropZone
+            multiple
             accept="image/jpeg,image/png,image/webp,image/avif,image/tiff,.jpg,.jpeg,.png,.webp,.avif,.tif,.tiff"
             supportedLabel="JPG, JPEG, PNG, WebP, AVIF, TIFF"
             onFilesAccepted={async (accepted) => {
               const added = await addFiles(accepted);
               if (added[0]) setActiveFile(added[0].id);
             }}
-            title="Drop an image to compress"
+            title="Drop image(s) to compress"
             subtitle="Supports JPG, PNG, WebP, AVIF, and TIFF up to 25 MB."
           />
         ) : (
@@ -294,12 +346,13 @@ export function CompressorPage() {
                   </CardTitle>
                   <DropZone
                     compact
+                    multiple
                     accept="image/jpeg,image/png,image/webp,image/avif,image/tiff,.jpg,.jpeg,.png,.webp,.avif,.tif,.tiff"
                     onFilesAccepted={async (accepted) => {
                       const added = await addFiles(accepted);
                       if (added[0]) setActiveFile(added[0].id);
                     }}
-                    title="Replace"
+                    title="Add / Replace"
                     subtitle=""
                   />
                 </CardHeader>
@@ -421,8 +474,8 @@ export function CompressorPage() {
                         {(
                           [
                             { id: 'low', label: 'Low (45%)' },
-                            { id: 'balanced', label: 'Balanced (75%)' },
-                            { id: 'high', label: 'High (88%)' },
+                            { id: 'balanced', label: 'Balanced (74%)' },
+                            { id: 'high', label: 'High (86%)' },
                             { id: 'custom', label: 'Custom' },
                           ] as const
                         ).map((p) => (
@@ -565,27 +618,39 @@ export function CompressorPage() {
                     </div>
                   )}
 
-                  <div className="flex gap-2">
-                    <Button
-                      className="flex-1"
-                      onClick={handleCompress}
-                      disabled={processing}
-                    >
-                      {processing ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Optimizing…
-                        </>
-                      ) : (
-                        'Compress Image'
-                      )}
-                    </Button>
-                    {processing && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex gap-2">
                       <Button
-                        variant="outline"
-                        onClick={() => abortRef.current?.abort()}
+                        className="flex-1"
+                        onClick={handleCompress}
+                        disabled={processing}
                       >
-                        Cancel
+                        {processing ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            {batchProgress ?? 'Optimizing…'}
+                          </>
+                        ) : (
+                          'Compress Image'
+                        )}
+                      </Button>
+                      {processing && (
+                        <Button
+                          variant="outline"
+                          onClick={() => abortRef.current?.abort()}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                    {files.length > 1 && (
+                      <Button
+                        variant="secondary"
+                        onClick={handleCompressAllZip}
+                        disabled={processing}
+                      >
+                        <Archive className="h-4 w-4" />
+                        Compress All {files.length} Queued (ZIP)
                       </Button>
                     )}
                   </div>

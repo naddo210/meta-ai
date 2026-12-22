@@ -2,11 +2,16 @@ import JSZip from 'jszip';
 import { compressImage, type CompressOptions } from '../compression/compression.service.js';
 import { convertImageFormat, type ConversionTargetFormat } from '../conversion/conversion.service.js';
 import { resizeImage, type ResizeOptions } from '../resizing/resizing.service.js';
-import { cleanMetadata, type CleanMetadataOptions } from '../metadata/metadata.service.js';
+import {
+  cleanMetadata,
+  editMetadata,
+  type CleanMetadataOptions,
+  type MetadataEditInput,
+} from '../metadata/metadata.service.js';
 import { sanitizeOutputFilename } from '../../utils/filename.js';
 import { AppError } from '../../utils/timeout.js';
 
-export type BulkOperation = 'compress' | 'convert' | 'resize' | 'clean_metadata';
+export type BulkOperation = 'compress' | 'convert' | 'resize' | 'clean_metadata' | 'edit_metadata';
 
 export interface BulkFileInput {
   buffer: Buffer;
@@ -22,6 +27,9 @@ export interface BulkItemReport {
   outputSize: number | null;
   percentSaved: number | null;
   outputFormat: string | null;
+  verified?: boolean;
+  updatedFieldsCount?: number;
+  rejectedFields?: Array<{ field: string; reason: string }>;
   error: string | null;
 }
 
@@ -42,6 +50,7 @@ export async function processBulkImages(
     convert?: { targetFormat: ConversionTargetFormat; quality?: number; backgroundColor?: string; stripMetadata?: boolean };
     resize?: ResizeOptions;
     clean?: CleanMetadataOptions;
+    editMetadata?: MetadataEditInput;
     filenamePrefix?: string;
     filenameSuffix?: string;
   },
@@ -75,7 +84,6 @@ export async function processBulkImages(
     return unique;
   };
 
-  // Controlled sequential/pair processing inside a single bulk job to prevent memory spikes
   const CONCURRENCY = 2;
   for (let i = 0; i < files.length; i += CONCURRENCY) {
     const chunk = files.slice(i, i + CONCURRENCY);
@@ -86,6 +94,9 @@ export async function processBulkImages(
           let outBuf: Buffer;
           let outExt: string;
           let outFmt: string;
+          let verified: boolean | undefined;
+          let updatedFieldsCount: number | undefined;
+          let rejectedFields: Array<{ field: string; reason: string }> | undefined;
 
           if (operation === 'compress') {
             const res = await compressImage(
@@ -117,6 +128,22 @@ export async function processBulkImages(
             outBuf = res.buffer;
             outExt = res.extension;
             outFmt = res.format;
+          } else if (operation === 'edit_metadata') {
+            if (!options.editMetadata) {
+              throw new AppError('Provide metadata fields to apply in bulk.', 400, 'NO_METADATA_EDITS');
+            }
+            const res = await editMetadata(
+              file.buffer,
+              file.originalname,
+              file.mimetype,
+              options.editMetadata,
+            );
+            outBuf = res.buffer;
+            outExt = res.extension;
+            outFmt = res.format;
+            verified = res.verified;
+            updatedFieldsCount = res.updatedFields.length;
+            rejectedFields = res.rejectedOrUnsupportedFields;
           } else {
             const res = await cleanMetadata(
               file.buffer,
@@ -150,6 +177,7 @@ export async function processBulkImages(
               outputSize: outBuf.length,
               percentSaved: Number(((bytesSaved / file.buffer.length) * 100).toFixed(2)),
               outputFormat: outFmt,
+              ...(verified !== undefined ? { verified, updatedFieldsCount, rejectedFields } : {}),
               error: null,
             },
           };

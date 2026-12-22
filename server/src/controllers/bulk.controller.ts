@@ -8,7 +8,7 @@ import { AppError } from '../utils/timeout.js';
 import { env } from '../config/env.js';
 
 const bulkOptionsSchema = z.object({
-  operation: z.enum(['compress', 'convert', 'resize', 'clean_metadata']),
+  operation: z.enum(['compress', 'convert', 'resize', 'clean_metadata', 'edit_metadata']),
   compress: z
     .object({
       mode: z.enum(['target_size', 'quality', 'smart', 'lossless']).default('smart'),
@@ -53,6 +53,45 @@ const bulkOptionsSchema = z.object({
       preserveOrientation: z.boolean().optional(),
     })
     .optional(),
+  editMetadata: z
+    .object({
+      content: z
+        .object({
+          description: z.string().max(4000).nullable().optional(),
+          title: z.string().max(500).nullable().optional(),
+          keywords: z.array(z.string().max(120)).max(60).nullable().optional(),
+          documentName: z.string().max(300).nullable().optional(),
+          userComment: z.string().max(4000).nullable().optional(),
+        })
+        .optional(),
+      authorCopyright: z
+        .object({
+          artist: z.string().max(300).nullable().optional(),
+          copyright: z.string().max(500).nullable().optional(),
+          creator: z.string().max(300).nullable().optional(),
+          usageTerms: z.string().max(1000).nullable().optional(),
+        })
+        .optional(),
+      xmpPanel: z
+        .object({
+          creatorTool: z.string().max(300).nullable().optional(),
+          rating: z.number().int().min(0).max(5).nullable().optional(),
+          label: z.string().max(120).nullable().optional(),
+        })
+        .optional(),
+      exif: z
+        .object({
+          cameraMake: z.string().max(200).optional(),
+          cameraModel: z.string().max(200).optional(),
+          lensModel: z.string().max(200).optional(),
+          dateTaken: z.string().max(64).optional(),
+          orientation: z.coerce.number().int().min(1).max(8).optional(),
+          gpsLatitude: z.union([z.number(), z.string()]).optional(),
+          gpsLongitude: z.union([z.number(), z.string()]).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   filenamePrefix: z.string().max(50).optional(),
   filenameSuffix: z.string().max(50).optional(),
 });
@@ -83,6 +122,7 @@ export async function bulkProcessController(req: Request, res: Response): Promis
           convert: parsed.convert,
           resize: parsed.resize,
           clean: parsed.clean,
+          editMetadata: parsed.editMetadata,
           filenamePrefix: parsed.filenamePrefix,
           filenameSuffix: parsed.filenameSuffix,
         },

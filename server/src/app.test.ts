@@ -555,4 +555,83 @@ describe('PixelForge API', () => {
     const leftover = await fs.readdir(env.tmpDir);
     expect(leftover.length).toBe(0);
   });
+
+  it('achieves strong JPEG MozJPEG 4:2:0 compression in quality mode', async () => {
+    const src = await makeNoiseJpeg(800, 600);
+    const res = await request(app)
+      .post('/api/compress')
+      .field('mode', 'quality')
+      .field('quality', '74')
+      .field('outputFormat', 'jpeg')
+      .attach('file', src, 'photo.jpg');
+
+    expect(res.status).toBe(200);
+    const meta = parseResultHeader(res);
+    expect(meta.format).toBe('jpeg');
+    expect(meta.outputSize).toBeLessThan(src.length * 0.6);
+  });
+
+  it('bulk edits metadata across multiple images while preserving each image existing EXIF', async () => {
+    const base1 = await makeNoiseJpeg(240, 180);
+    const base2 = await makeNoiseJpeg(240, 180);
+
+    const seed1 = await request(app)
+      .post('/api/metadata/edit')
+      .field('metadata', JSON.stringify({ exif: { cameraMake: 'Sony' } }))
+      .attach('file', base1, 'one.jpg');
+    const seed2 = await request(app)
+      .post('/api/metadata/edit')
+      .field('metadata', JSON.stringify({ exif: { cameraMake: 'Canon' } }))
+      .attach('file', base2, 'two.jpg');
+
+    const buf1 = Buffer.from(seed1.body.imageBase64, 'base64');
+    const buf2 = Buffer.from(seed2.body.imageBase64, 'base64');
+
+    const bulkRes = await request(app)
+      .post('/api/bulk/process')
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      })
+      .field(
+        'options',
+        JSON.stringify({
+          operation: 'edit_metadata',
+          editMetadata: {
+            authorCopyright: {
+              artist: 'Batch Photographer',
+              copyright: '© 2026 Bulk Studio',
+            },
+            xmpPanel: {
+              rating: 5,
+              label: 'Approved',
+            },
+          },
+        }),
+      )
+      .attach('files', buf1, 'one.jpg')
+      .attach('files', buf2, 'two.jpg');
+
+    expect(bulkRes.status).toBe(200);
+    const meta = parseResultHeader(bulkRes);
+    expect(meta.completedCount).toBe(2);
+    expect(meta.failedCount).toBe(0);
+
+    const zip = await JSZip.loadAsync(bulkRes.body);
+    const out1 = await zip.file('one.jpg')!.async('nodebuffer');
+    const out2 = await zip.file('two.jpg')!.async('nodebuffer');
+
+    const read1 = await request(app).post('/api/metadata/read').attach('file', out1, 'one.jpg');
+    const read2 = await request(app).post('/api/metadata/read').attach('file', out2, 'two.jpg');
+
+    expect(read1.body.exif.cameraMake).toBe('Sony');
+    expect(read1.body.authorCopyright.artist).toBe('Batch Photographer');
+    expect(read1.body.xmpPanel.rating).toBe(5);
+
+    expect(read2.body.exif.cameraMake).toBe('Canon');
+    expect(read2.body.authorCopyright.copyright).toBe('© 2026 Bulk Studio');
+    expect(read2.body.xmpPanel.label).toBe('Approved');
+  });
 });

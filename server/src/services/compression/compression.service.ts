@@ -59,9 +59,9 @@ function parseHexColor(color?: string): string {
 
 function resolveQualityFromPreset(preset?: QualityPreset, quality?: number): number {
   if (preset === 'low') return 45;
-  if (preset === 'balanced') return 75;
-  if (preset === 'high') return 88;
-  return Math.min(100, Math.max(1, Math.round(quality ?? 78)));
+  if (preset === 'balanced') return 74;
+  if (preset === 'high') return 86;
+  return Math.min(100, Math.max(1, Math.round(quality ?? 74)));
 }
 
 async function encodeCandidate(
@@ -95,7 +95,7 @@ async function encodeCandidate(
   }
 
   const q = Math.min(100, Math.max(1, Math.round(options.quality)));
-  const effort = options.effort ?? 4;
+  const effort = options.effort ?? 5;
 
   switch (options.format) {
     case 'jpeg':
@@ -103,21 +103,34 @@ async function encodeCandidate(
         quality: q,
         mozjpeg: true,
         progressive: true,
-        chromaSubsampling: q < 60 ? '4:2:0' : '4:4:4',
+        trellisQuantisation: true,
+        overshootDeringing: true,
+        optimizeScans: effort >= 5,
+        optimizeCoding: true,
+        chromaSubsampling: q > 90 ? '4:4:4' : '4:2:0',
       });
       break;
     case 'webp':
       pipeline = pipeline.webp(
         options.lossless
           ? { lossless: true, effort: Math.min(6, effort) }
-          : { quality: q, effort: Math.min(6, effort), smartSubsample: true },
+          : {
+              quality: q,
+              effort: Math.min(6, effort),
+              smartSubsample: true,
+              alphaQuality: Math.max(40, q),
+            },
       );
       break;
     case 'avif':
       pipeline = pipeline.avif(
         options.lossless
           ? { lossless: true, effort: Math.min(6, effort) }
-          : { quality: q, effort: Math.min(6, effort), chromaSubsampling: q < 55 ? '4:2:0' : '4:4:4' },
+          : {
+              quality: q,
+              effort: Math.min(4, effort),
+              chromaSubsampling: '4:2:0',
+            },
       );
       break;
     case 'png':
@@ -126,14 +139,15 @@ async function encodeCandidate(
           compressionLevel: 9,
           adaptiveFiltering: true,
           palette: false,
-          effort: 9,
+          effort: 10,
         });
       } else {
         pipeline = pipeline.png({
           compressionLevel: 9,
           palette: true,
           quality: q,
-          effort: 8,
+          effort: 10,
+          dither: 0.7,
         });
       }
       break;
@@ -185,7 +199,6 @@ export async function compressImage(
     return undefined;
   };
 
-  // Validate transparency compatibility when forcing JPEG
   if (hasAlpha && preserveTransparency && requestedFmt === 'jpeg') {
     throw new AppError(
       'JPEG does not support transparency. Disable "Preserve transparency" to flatten with a background color, or choose WebP / AVIF / PNG.',
@@ -200,9 +213,10 @@ export async function compressImage(
   if (opts.mode === 'lossless') {
     let targetFmt: EncodeFormat;
     if (requestedFmt === 'auto') {
-      targetFmt = sourceFormat === 'png' || sourceFormat === 'webp' || sourceFormat === 'avif' || sourceFormat === 'tiff'
-        ? sourceFormat
-        : 'webp';
+      targetFmt =
+        sourceFormat === 'png' || sourceFormat === 'webp' || sourceFormat === 'avif' || sourceFormat === 'tiff'
+          ? sourceFormat
+          : 'webp';
     } else if (requestedFmt === 'jpeg') {
       throw new AppError(
         'Lossless compression is supported for PNG, WebP, and AVIF (JPEG is inherently lossy).',
@@ -224,7 +238,6 @@ export async function compressImage(
     });
     candidates.push({ fmt: targetFmt, ...primary });
 
-    // In auto mode on PNG/WebP, compare lossless PNG vs lossless WebP and keep the smaller pixel-identical result.
     if (requestedFmt === 'auto' && (targetFmt === 'png' || targetFmt === 'webp')) {
       const altFmt: EncodeFormat = targetFmt === 'png' ? 'webp' : 'png';
       const alt = await encodeCandidate(inputBuffer, {
@@ -281,13 +294,13 @@ export async function compressImage(
       quality: q,
       stripMetadata,
       flattenBackground: chooseFlattenBg(fmt),
-      effort: 5,
+      effort: 6,
     });
 
     const bytesSaved = originalSize - result.buffer.length;
     const warning =
       result.buffer.length > originalSize
-        ? `Output (${formatKb(result.buffer.length)}) is larger than original (${formatKb(originalSize)}) at ${q}% quality. Consider lowering quality or choosing WebP/AVIF.`
+        ? `Output (${formatKb(result.buffer.length)}) is larger than original (${formatKb(originalSize)}) at ${q}% quality. Lower quality or switch output format to WebP / AVIF for stronger compression.`
         : null;
 
     return {
@@ -315,45 +328,52 @@ export async function compressImage(
     const stats = await sharp(inputBuffer).rotate().stats();
     const avgStdev =
       stats.channels.reduce((acc, ch) => acc + ch.stdev, 0) / Math.max(1, stats.channels.length);
-    const isComplexPhoto = avgStdev > 42 || origW * origH > 1_200_000;
+    const isComplexPhoto = avgStdev > 38 || origW * origH > 900_000;
 
     const candidateFormats: EncodeFormat[] =
       requestedFmt !== 'auto'
         ? [requestedFmt]
         : hasAlpha && preserveTransparency
-          ? avgStdev < 30
-            ? ['webp', 'png', 'avif']
+          ? avgStdev < 28
+            ? ['webp', 'avif', 'png']
             : ['webp', 'avif']
-          : isComplexPhoto
-            ? ['webp', 'avif', 'jpeg']
-            : ['webp', 'jpeg', 'png'];
+          : ['webp', 'avif', 'jpeg'];
 
-    const smartQuality = isComplexPhoto ? 76 : 82;
+    const baseQ = isComplexPhoto ? 72 : 78;
     let maxW = origW;
     let maxH = origH;
-    // Smartly constrain ultra-high resolution images (> 3840px) only when massive
-    if (opts.allowResize && Math.max(origW, origH) > 3840) {
-      const scale = 3840 / Math.max(origW, origH);
+    if (opts.allowResize && Math.max(origW, origH) > 2560) {
+      const scale = 2560 / Math.max(origW, origH);
       maxW = Math.round(origW * scale);
       maxH = Math.round(origH * scale);
     }
 
-    const trials = await Promise.all(
-      candidateFormats.map(async (fmt) => {
-        const res = await encodeCandidate(inputBuffer, {
-          format: fmt,
-          quality: fmt === 'avif' ? Math.max(55, smartQuality - 14) : smartQuality,
-          width: maxW,
-          height: maxH,
-          stripMetadata,
-          flattenBackground: chooseFlattenBg(fmt),
-          effort: 4,
-        });
-        return { fmt, q: fmt === 'avif' ? Math.max(55, smartQuality - 14) : smartQuality, ...res };
-      }),
-    );
+    const runTrialsAt = async (qualityLevel: number) =>
+      Promise.all(
+        candidateFormats.map(async (fmt) => {
+          const q = fmt === 'avif' ? Math.max(42, qualityLevel - 18) : qualityLevel;
+          const res = await encodeCandidate(inputBuffer, {
+            format: fmt,
+            quality: q,
+            width: maxW,
+            height: maxH,
+            stripMetadata,
+            flattenBackground: chooseFlattenBg(fmt),
+            effort: fmt === 'avif' ? 3 : 5,
+          });
+          return { fmt, q, ...res };
+        }),
+      );
 
+    let trials = await runTrialsAt(baseQ);
     trials.sort((a, b) => a.buffer.length - b.buffer.length);
+
+    // If source image was already heavily compressed and baseQ didn't save >= 12%, test a tighter perceptual step
+    if (trials[0].buffer.length > originalSize * 0.88) {
+      const tighter = await runTrialsAt(58);
+      trials = [...trials, ...tighter].sort((a, b) => a.buffer.length - b.buffer.length);
+    }
+
     const winner = trials[0];
     const bytesSaved = originalSize - winner.buffer.length;
 
@@ -373,14 +393,14 @@ export async function compressImage(
       qualityUsed: winner.q,
       targetReached: null,
       warning:
-        winner.buffer.length > originalSize
-          ? 'Smart mode preserved high fidelity, resulting in minimal size change on an already optimized asset.'
+        winner.buffer.length >= originalSize
+          ? 'Input image was already ultra-compressed; further reduction without resizing or heavy quality loss was minimal.'
           : null,
       mode: opts.mode,
     };
   }
 
-  // MODE A: TARGET FILE SIZE (iterative quality + optional scale binary search)
+  // MODE A: TARGET FILE SIZE (quality-first search + deeper downscale fallback)
   const targetBytes = opts.targetBytes ?? 50 * 1024;
   if (targetBytes < 1024) {
     throw new AppError('Target file size must be at least 1 KB (1024 bytes).', 400, 'INVALID_TARGET_SIZE');
@@ -404,11 +424,22 @@ export async function compressImage(
   }
 
   const searchState: {
-    bestUnderTarget: Trial | null;
+    bestCleanUnderTarget: Trial | null;
+    bestAnyUnderTarget: Trial | null;
     smallestOverall: Trial | null;
   } = {
-    bestUnderTarget: null,
+    bestCleanUnderTarget: null,
+    bestAnyUnderTarget: null,
     smallestOverall: null,
+  };
+
+  const CLEAN_MIN_Q = 36;
+
+  const isBetterTrial = (candidate: Trial, current: Trial | null): boolean => {
+    if (!current) return true;
+    if (candidate.scale !== current.scale) return candidate.scale > current.scale;
+    if (candidate.q !== current.q) return candidate.q > current.q;
+    return candidate.buffer.length > current.buffer.length;
   };
 
   const recordTrial = (trial: Trial) => {
@@ -416,36 +447,33 @@ export async function compressImage(
       searchState.smallestOverall = trial;
     }
     if (trial.buffer.length <= targetBytes) {
-      // Prefer highest scale first, then highest quality, then closest to target
-      if (
-        !searchState.bestUnderTarget ||
-        trial.scale > searchState.bestUnderTarget.scale ||
-        (trial.scale === searchState.bestUnderTarget.scale &&
-          trial.q > searchState.bestUnderTarget.q) ||
-        (trial.scale === searchState.bestUnderTarget.scale &&
-          trial.q === searchState.bestUnderTarget.q &&
-          trial.buffer.length > searchState.bestUnderTarget.buffer.length)
-      ) {
-        searchState.bestUnderTarget = trial;
+      if (isBetterTrial(trial, searchState.bestAnyUnderTarget)) {
+        searchState.bestAnyUnderTarget = trial;
+      }
+      if (trial.q >= CLEAN_MIN_Q && isBetterTrial(trial, searchState.bestCleanUnderTarget)) {
+        searchState.bestCleanUnderTarget = trial;
       }
     }
   };
 
   const scales = allowResize
-    ? [1.0, 0.85, 0.7, 0.55, 0.42, 0.32, 0.24, 0.17, 0.12]
+    ? [1.0, 0.8, 0.64, 0.5, 0.38, 0.28, 0.2, 0.14, 0.09]
     : [1.0];
 
   for (const scale of scales) {
     const targetW = Math.max(48, Math.round(origW * scale));
     const targetH = Math.max(48, Math.round(origH * scale));
 
-    let foundAtThisScale = false;
+    // Avoid redundant duplicate resolution iterations at ultra-tiny scales
+    if (scale < 1.0 && targetW === 48 && targetH === 48 && searchState.smallestOverall?.width === 48) {
+      break;
+    }
 
     for (const fmt of candidateFormats) {
-      const minQ = fmt === 'png' ? 10 : 14;
+      const minQ = fmt === 'png' ? 10 : 12;
       const maxQ = 92;
+      const probeEffort = fmt === 'avif' ? 2 : 3;
 
-      // Quick lower-bound check at minQ to skip unnecessary binary searches when impossible at this scale
       const floorProbe = await encodeCandidate(inputBuffer, {
         format: fmt,
         quality: minQ,
@@ -453,7 +481,7 @@ export async function compressImage(
         height: targetH,
         stripMetadata,
         flattenBackground: chooseFlattenBg(fmt),
-        effort: 3,
+        effort: probeEffort,
       });
       recordTrial({ fmt, q: minQ, scale, ...floorProbe });
 
@@ -461,11 +489,10 @@ export async function compressImage(
         continue;
       }
 
-      foundAtThisScale = true;
       let lo = minQ + 1;
       let hi = maxQ;
 
-      for (let iter = 0; iter < 6 && lo <= hi; iter += 1) {
+      for (let iter = 0; iter < 5 && lo <= hi; iter += 1) {
         const mid = Math.floor((lo + hi) / 2);
         const probe = await encodeCandidate(inputBuffer, {
           format: fmt,
@@ -474,7 +501,7 @@ export async function compressImage(
           height: targetH,
           stripMetadata,
           flattenBackground: chooseFlattenBg(fmt),
-          effort: 4,
+          effort: probeEffort,
         });
         recordTrial({ fmt, q: mid, scale, ...probe });
 
@@ -486,14 +513,37 @@ export async function compressImage(
       }
     }
 
-    if (foundAtThisScale && searchState.bestUnderTarget) {
+    // Stop early as soon as we found a crisp candidate (q >= CLEAN_MIN_Q) at the highest feasible scale!
+    if (searchState.bestCleanUnderTarget) {
+      break;
+    }
+    // If resizing isn't allowed, only one scale (1.0) exists
+    if (!allowResize) {
       break;
     }
   }
 
-  const finalPick = searchState.bestUnderTarget ?? searchState.smallestOverall;
+  let finalPick =
+    searchState.bestCleanUnderTarget ??
+    searchState.bestAnyUnderTarget ??
+    searchState.smallestOverall;
+
   if (!finalPick) {
     throw new AppError('Failed to generate compressed output candidate.', 500, 'COMPRESSION_FAILED');
+  }
+
+  // Final high-effort pass on winner (keeping if still <= targetBytes or smaller than probe)
+  const polished = await encodeCandidate(inputBuffer, {
+    format: finalPick.fmt,
+    quality: finalPick.q,
+    width: finalPick.width,
+    height: finalPick.height,
+    stripMetadata,
+    flattenBackground: chooseFlattenBg(finalPick.fmt),
+    effort: finalPick.fmt === 'avif' ? 4 : 6,
+  });
+  if (polished.buffer.length <= targetBytes || polished.buffer.length <= finalPick.buffer.length) {
+    finalPick = { ...finalPick, ...polished };
   }
 
   const targetReached = finalPick.buffer.length <= targetBytes;
@@ -504,7 +554,7 @@ export async function compressImage(
     warning = allowResize
       ? `Target of ${formatKb(targetBytes)} could not be reached without extreme visual destruction. Smallest achievable result is ${formatKb(finalPick.buffer.length)}.`
       : `Target of ${formatKb(targetBytes)} could not be reached while preserving original ${origW}×${origH} dimensions (smallest achieved: ${formatKb(finalPick.buffer.length)}). Enable "Allow automatic resizing" to shrink dimensions further.`;
-  } else if (finalPick.scale < 0.35 || finalPick.q < 24) {
+  } else if (finalPick.scale < 0.32 || finalPick.q < 24) {
     warning = `Target size (${formatKb(targetBytes)}) reached using ${finalPick.fmt.toUpperCase()} at ${finalPick.q}% quality and ${finalPick.width}×${finalPick.height}px. Inspect visual clarity carefully.`;
   }
 

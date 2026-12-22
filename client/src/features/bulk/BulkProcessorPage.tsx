@@ -22,7 +22,7 @@ import { useWorkspaceStore } from '@/store/workspaceStore';
 import type { QueueStatus } from '@/types';
 import { base64ToBlob, downloadBlob, formatBytes, sanitizeBaseFilename } from '@/utils/format';
 
-type BulkOp = 'compress' | 'convert' | 'resize' | 'clean_metadata';
+type BulkOp = 'compress' | 'convert' | 'resize' | 'clean_metadata' | 'edit_metadata';
 
 interface BulkItemState {
   id: string;
@@ -62,6 +62,20 @@ export function BulkProcessorPage() {
   const [resizeWidth, setResizeWidth] = useState(1280);
   const [filenameSuffix, setFilenameSuffix] = useState('');
 
+  // Bulk metadata edit fields (blank = keep existing per image)
+  const [metaTitle, setMetaTitle] = useState('');
+  const [metaDescription, setMetaDescription] = useState('');
+  const [metaKeywords, setMetaKeywords] = useState('');
+  const [metaDocumentName, setMetaDocumentName] = useState('');
+  const [metaUserComment, setMetaUserComment] = useState('');
+  const [metaArtist, setMetaArtist] = useState('');
+  const [metaCopyright, setMetaCopyright] = useState('');
+  const [metaCreator, setMetaCreator] = useState('');
+  const [metaUsageTerms, setMetaUsageTerms] = useState('');
+  const [metaCreatorTool, setMetaCreatorTool] = useState('');
+  const [metaRating, setMetaRating] = useState<string>('');
+  const [metaLabel, setMetaLabel] = useState('');
+
   const [processing, setProcessing] = useState(false);
   const cancelFlagRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -79,7 +93,10 @@ export function BulkProcessorPage() {
           previewUrl: f.previewUrl,
           name: f.name,
           inputFormat: f.detectedFormat ?? 'image',
-          outputFormat: operation === 'clean_metadata' ? (f.detectedFormat ?? 'image') : targetFormat,
+          outputFormat:
+            operation === 'clean_metadata' || operation === 'edit_metadata'
+              ? (f.detectedFormat ?? 'image')
+              : targetFormat,
           originalSize: f.size,
           outputSize: null,
           status: 'waiting',
@@ -95,7 +112,9 @@ export function BulkProcessorPage() {
       prev.map((it) => ({
         ...it,
         outputFormat:
-          operation === 'clean_metadata' ? it.inputFormat : targetFormat,
+          operation === 'clean_metadata' || operation === 'edit_metadata'
+            ? it.inputFormat
+            : targetFormat,
         status: 'waiting',
         error: null,
       })),
@@ -119,6 +138,56 @@ export function BulkProcessorPage() {
         format: string;
         imageBase64: string;
       }>('/api/metadata/clean', form, signal);
+      return {
+        blob: base64ToBlob(res.imageBase64, res.mimeType),
+        filename: `${base}${suffix}.${res.format === 'jpeg' ? 'jpg' : res.format}`,
+        outFmt: res.format,
+      };
+    }
+
+    if (operation === 'edit_metadata') {
+      const metadataPayload: Record<string, any> = {};
+      const content: Record<string, any> = {};
+      const authorCopyright: Record<string, any> = {};
+      const xmpPanel: Record<string, any> = {};
+
+      if (metaDescription.trim()) content.description = metaDescription.trim();
+      if (metaTitle.trim()) content.title = metaTitle.trim();
+      if (metaKeywords.trim()) {
+        content.keywords = metaKeywords
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      if (metaDocumentName.trim()) content.documentName = metaDocumentName.trim();
+      if (metaUserComment.trim()) content.userComment = metaUserComment.trim();
+
+      if (metaArtist.trim()) authorCopyright.artist = metaArtist.trim();
+      if (metaCopyright.trim()) authorCopyright.copyright = metaCopyright.trim();
+      if (metaCreator.trim()) authorCopyright.creator = metaCreator.trim();
+      if (metaUsageTerms.trim()) authorCopyright.usageTerms = metaUsageTerms.trim();
+
+      if (metaCreatorTool.trim()) xmpPanel.creatorTool = metaCreatorTool.trim();
+      if (metaRating !== '') xmpPanel.rating = Number(metaRating);
+      if (metaLabel.trim()) xmpPanel.label = metaLabel.trim();
+
+      if (Object.keys(content).length) metadataPayload.content = content;
+      if (Object.keys(authorCopyright).length) metadataPayload.authorCopyright = authorCopyright;
+      if (Object.keys(xmpPanel).length) metadataPayload.xmpPanel = xmpPanel;
+
+      if (Object.keys(metadataPayload).length === 0) {
+        throw new Error('Fill in at least one metadata field to apply in bulk.');
+      }
+
+      const form = new FormData();
+      form.append('file', item.file);
+      form.append('metadata', JSON.stringify(metadataPayload));
+      const res = await postFormDataForJson<{
+        filename: string;
+        mimeType: string;
+        format: string;
+        imageBase64: string;
+      }>('/api/metadata/edit', form, signal);
       return {
         blob: base64ToBlob(res.imageBase64, res.mimeType),
         filename: `${base}${suffix}.${res.format === 'jpeg' ? 'jpg' : res.format}`,
@@ -251,7 +320,12 @@ export function BulkProcessorPage() {
             originalSize: current.originalSize,
             outputSize: out.blob.size,
             percentSaved: pct,
-            engine: operation === 'compress' || operation === 'clean_metadata' ? 'server' : 'browser',
+            engine:
+              operation === 'compress' ||
+              operation === 'clean_metadata' ||
+              operation === 'edit_metadata'
+                ? 'server'
+                : 'browser',
           });
         } catch (err) {
           const cancelled = err instanceof DOMException && err.name === 'AbortError';
@@ -349,6 +423,7 @@ export function BulkProcessorPage() {
                     className="h-9 w-full rounded-lg border border-border-subtle bg-bg-primary px-3 text-sm"
                   >
                     <option value="compress">Bulk Compression</option>
+                    <option value="edit_metadata">Bulk Metadata Edit</option>
                     <option value="convert">Bulk Format Conversion</option>
                     <option value="resize">Bulk Resize</option>
                     <option value="clean_metadata">Bulk Metadata Cleaning</option>
@@ -408,7 +483,99 @@ export function BulkProcessorPage() {
                   </label>
                 )}
 
-                {operation !== 'clean_metadata' && (
+                {operation === 'edit_metadata' && (
+                  <div className="space-y-2.5 rounded-lg border border-border-subtle bg-bg-secondary/50 p-3">
+                    <p className="text-[11px] text-text-muted">
+                      Leave any field blank to preserve each image&apos;s existing value.
+                    </p>
+                    <input
+                      value={metaTitle}
+                      onChange={(e) => setMetaTitle(e.target.value)}
+                      placeholder="Title (XMP Title / IPTC ObjectName)"
+                      className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                    />
+                    <textarea
+                      rows={2}
+                      value={metaDescription}
+                      onChange={(e) => setMetaDescription(e.target.value)}
+                      placeholder="Description (XMP Description / IPTC Caption)"
+                      className="w-full rounded border border-border-subtle bg-bg-primary p-2"
+                    />
+                    <input
+                      value={metaKeywords}
+                      onChange={(e) => setMetaKeywords(e.target.value)}
+                      placeholder="Keywords (comma separated)"
+                      className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                    />
+                    <input
+                      value={metaDocumentName}
+                      onChange={(e) => setMetaDocumentName(e.target.value)}
+                      placeholder="Document Name"
+                      className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                    />
+                    <input
+                      value={metaUserComment}
+                      onChange={(e) => setMetaUserComment(e.target.value)}
+                      placeholder="User Comment"
+                      className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        value={metaArtist}
+                        onChange={(e) => setMetaArtist(e.target.value)}
+                        placeholder="Artist"
+                        className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                      />
+                      <input
+                        value={metaCreator}
+                        onChange={(e) => setMetaCreator(e.target.value)}
+                        placeholder="Creator"
+                        className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                      />
+                    </div>
+                    <input
+                      value={metaCopyright}
+                      onChange={(e) => setMetaCopyright(e.target.value)}
+                      placeholder="Copyright notice"
+                      className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                    />
+                    <input
+                      value={metaUsageTerms}
+                      onChange={(e) => setMetaUsageTerms(e.target.value)}
+                      placeholder="Usage Terms"
+                      className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2.5"
+                    />
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        value={metaCreatorTool}
+                        onChange={(e) => setMetaCreatorTool(e.target.value)}
+                        placeholder="Creator Tool"
+                        className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2"
+                      />
+                      <select
+                        value={metaRating}
+                        onChange={(e) => setMetaRating(e.target.value)}
+                        className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2"
+                      >
+                        <option value="">Rating (keep)</option>
+                        <option value="0">0 (Unrated)</option>
+                        <option value="1">1 Star</option>
+                        <option value="2">2 Stars</option>
+                        <option value="3">3 Stars</option>
+                        <option value="4">4 Stars</option>
+                        <option value="5">5 Stars</option>
+                      </select>
+                      <input
+                        value={metaLabel}
+                        onChange={(e) => setMetaLabel(e.target.value)}
+                        placeholder="Label"
+                        className="h-8 w-full rounded border border-border-subtle bg-bg-primary px-2"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {operation !== 'clean_metadata' && operation !== 'edit_metadata' && (
                   <label className="block space-y-1">
                     <span className="font-medium text-text-secondary">Output Format</span>
                     <select
